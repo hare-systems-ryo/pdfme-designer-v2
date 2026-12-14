@@ -1,6 +1,6 @@
 @import "tailwindcss";
 @import "@nuxt/ui";
-@source "../../node_modules/nuxt-hs-ui-next/dist";
+@source "../../node_modules/nuxt-hs-ui/dist";
 
 @theme static {
     /* breakpoint */
@@ -22,6 +22,9 @@
     --container-1600 : 1600px;
     --container-1800 : 1800px;
     /* color */
+    /* nuxt-hs-ui 5系はモジュールから色を注入しないため、コンポーネントが参照する色はすべてここで定義する */
+    --color-text     : #000000;
+    --color-white    : #FFFFFF;
     --color-main0    : #183C5E;
     --color-main1    : #2C5A85;
     --color-main2    : #487CB4;
@@ -36,9 +39,11 @@
     --color-link     : #6200EE;
     --color-download : #11691f;
     --color-dark     : #224466;
+    --color-back0    : #FFFFFF;
     --color-back1    : #EDEDED;
     --color-back2    : #D5D9DD;
     --color-back3    : #BCCCD5;
+    --color-back4    : #7487A3;
 }
 
 

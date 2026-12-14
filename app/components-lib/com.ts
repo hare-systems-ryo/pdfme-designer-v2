@@ -38,7 +38,7 @@ export const CopyText = async (
   ta.select();
   ta.setSelectionRange(0, ta.value.length); // iOS 対策
 
-  let ok = false;
+  let ok: boolean;
   try {
     ok = document.execCommand("copy");
     if (showToast) Toast.Info("Copy", "", 1000);

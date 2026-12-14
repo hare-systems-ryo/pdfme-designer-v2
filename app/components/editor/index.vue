@@ -7,17 +7,16 @@
 ---------------------------------------------------------------------------- */
 
 // ----------------------------------------------------------------------------
-import { useFileDialog } from "@vueuse/core";
-import { text, barcodes, image } from "@pdfme/schemas";
-import { Designer } from "@pdfme/ui";
+import { useFileDialog, useLocalStorage } from "@vueuse/core";
+import type { Designer } from "@pdfme/ui";
 // ----------------------------------------------------------------------------
-import { ObjectCopy, ObjectCompare } from "nuxt-hs-ui-next/utils/object";
-import { Dayjs } from "nuxt-hs-ui-next/utils/dayjs";
+import { ObjectCopy, ObjectCompare } from "nuxt-hs-ui/utils/object";
+import { Dayjs } from "nuxt-hs-ui/utils/dayjs";
 import {
   type ModalControl,
   InitModalControl,
   InitModals,
-} from "nuxt-hs-ui-next/utils/modal";
+} from "nuxt-hs-ui/utils/modal";
 // ----------------------------------------------------------------------------
 import { FileToText, FileToDataUrl } from "#shared/com/index";
 // ----------------------------------------------------------------------------
@@ -30,13 +29,38 @@ import {
   InitPdfTemplateMeta,
   type PdfTemplateMeta,
   InitPdfTemplateListRow,
+  BuildListSchema,
+  ListBaseKey,
+  StableStringify,
 } from "./_com";
+// ----------------------------------------------------------------------------
+// pdfme 本体(React/antd/pdf.js を含み数MB)は動的 import で別チャンクにする。
+// 画面の初期描画をブロックせず、フォント取得と並行してダウンロードを開始する。
+const loadPdfme = () =>
+  Promise.all([import("@pdfme/ui"), import("@pdfme/schemas")]);
+let pdfmePromise: ReturnType<typeof loadPdfme> | null = null;
+const getPdfme = () => {
+  if (pdfmePromise === null) {
+    pdfmePromise = loadPdfme().catch((err) => {
+      pdfmePromise = null;
+      throw err;
+    });
+  }
+  return pdfmePromise;
+};
+if (import.meta.client) {
+  // セットアップ時点で先行取得（エラーは generateDesigner 側で扱う）
+  getPdfme().catch(() => {});
+  GetFont().catch(() => {});
+}
 // ----------------------------------------------------------------------------
 const targetElm = ref<HTMLElement | null>(null);
 // ----------------------------------------------------------------------------
 const Toast = useHsToast();
 // --------------------------------------------------------
 const designer = shallowRef<Designer | null>(null);
+const isLoading = ref(true);
+const loadError = ref("");
 // --------------------------------------------------------
 const fileName = ref("sample");
 const metaData = ref(InitPdfTemplateMeta());
@@ -53,7 +77,7 @@ const hasChange = computed(() => {
 });
 const refleshTemplateData = () => {
   if (!designer.value) return;
-  templateData.value = designer.value.getTemplate();
+  templateData.value = ObjectCopy(designer.value.getTemplate()) as PdfTemplate;
 };
 const setData = (template: PdfTemplate, meta: PdfTemplateMeta) => {
   metaData.value = ObjectCopy(meta);
@@ -63,102 +87,50 @@ const setData = (template: PdfTemplate, meta: PdfTemplateMeta) => {
 };
 
 // --------------------------------------------------------
-const plugins = {
-  text: text,
-  "QR Code": barcodes.qrcode,
-  Image: image,
-};
-// --------------------------------------------------------
-// const font = ref<any>(null);
-const designerOption = ref<any>({
-  font: null,
-  lang: "ja",
-  zoomLevel: 1,
-  sidebarOpen: true,
-});
-// --------------------------------------------------------
 // デザイナー系
 
+let generateSeq = 0;
 /** デザイナーを生成 */
 const generateDesigner = async (
   template: PdfTemplate | undefined = undefined
 ) => {
-  // // 初期化用フォントが取得完了していない場合があるためこちらでも取得処理を実行
-  if (designerOption.value.font === null) {
-    designerOption.value.font = await GetFont();
-  }
-  if (targetElm.value === null) {
-    designer.value = null;
-    throw new Error("Designer用のHTML Elementが捕捉できませんでした");
-  }
-  await designerDestroy();
-  await nextTick();
-  designer.value = new Designer({
-    domContainer: targetElm.value,
-    template: template ?? InitPdfTemplate(),
-    options: ObjectCopy(designerOption.value),
-    plugins,
-  });
-
-  /**
-   * デザイナー側からのテンプレート変更イベント
-   */
-  (designer.value as any).onChangeTemplateCallback = (
-    template: PdfTemplate
-  ) => {
-    templateData.value = ObjectCopy(template);
-  };
-};
-
-const resetSchemas = (removeKeys: string[] | undefined = undefined) => {
+  const seq = ++generateSeq;
+  isLoading.value = true;
+  loadError.value = "";
   try {
-    refleshTemplateData();
-    const schemas = ObjectCopy(templateData.value.schemas);
-    if (schemas.length === 0) return;
-    const temp = {
-      schema: schemas[0] ?? [],
-    };
-    if (removeKeys !== undefined) {
-      removeKeys.forEach((removeKey) => {
-        temp.schema = temp.schema.filter((row) => {
-          if (removeKey + "0" === row.name) {
-            return true;
-          }
-          return !row.name.startsWith(removeKey);
-        });
-      });
+    const [[{ Designer }, { text, barcodes, image }], font] = await Promise.all(
+      [getPdfme(), GetFont()]
+    );
+    // 待機中に別の生成要求が来た場合は古い要求を破棄
+    if (seq !== generateSeq) return;
+    await designerDestroy();
+    await nextTick();
+    if (targetElm.value === null) {
+      throw new Error("Designer用のHTML Elementが捕捉できませんでした");
     }
-    const schemaKeys = temp.schema.map((row) => row.name);
-    // console.log({ schemaKeys });
-    metaData.value.list.forEach((row) => {
-      row.targetList.forEach((targetName) => {
-        // 各リスト親要素の処理
-        if (schemaKeys.includes(targetName) === false) {
-          console.info("リストの基準要素が見つかりません。Name:" + targetName);
-          return;
-          // throw new Error("リストの基準要素が見つかりません。");
-        }
-        const baseKeyName = targetName.replace(/(.*)0$/, "$1");
-        const base = temp.schema.find((row) => row.name === targetName);
-        if (!base) return;
-        console.log({ targetName, baseKeyName, base, s: temp.schema });
-        // 既存該当要素の削除
-        temp.schema = temp.schema.filter((row) => {
-          return !row.name.startsWith(baseKeyName);
-        });
-        // ここで生成する
-        for (let i = 0; i < row.count; i++) {
-          // if (i === 0) continue;
-          const insertObj = ObjectCopy(base);
-          insertObj.name = baseKeyName + String(i);
-          insertObj.position.y = base.position.y + row.span * i;
-          temp.schema.push(insertObj);
-        }
-      });
+    const d = new Designer({
+      domContainer: targetElm.value,
+      template: ObjectCopy(template ?? InitPdfTemplate()),
+      // NOTE: font はバイナリを含むため ObjectCopy(JSON) しないこと
+      options: { font, lang: "ja", zoomLevel: 1, sidebarOpen: true },
+      plugins: {
+        text: text,
+        "QR Code": barcodes.qrcode,
+        Image: image,
+      },
     });
-    updateGeneratorTemplate({ ...templateData.value, schemas: [temp.schema] });
+    /** デザイナー側からのテンプレート変更イベント */
+    d.onChangeTemplate((t) => {
+      templateData.value = ObjectCopy(t) as PdfTemplate;
+      scheduleAutoSync();
+    });
+    designer.value = d;
   } catch (err) {
-    console.error("resetSchemas", err);
+    console.error("generateDesigner", err);
+    loadError.value = err instanceof Error ? err.message : String(err);
+    Toast.Error(loadError.value, "エディタの初期化に失敗しました", 5000);
+  } finally {
+    if (seq === generateSeq) isLoading.value = false;
   }
 };
 
@@ -170,15 +142,134 @@ const designerDestroy = async () => {
   }
 };
 
-/** デザイナーを [ 引数:template ] で再描画 */
-const updateGeneratorTemplate = (template: PdfTemplate) => {
-  if (designer.value !== null) {
-    designer.value.updateTemplate(ObjectCopy(template));
+/**
+ * デザイナーのテンプレートを差し替える
+ * - 表示中のページと選択状態を維持する
+ */
+const applyTemplate = (template: PdfTemplate) => {
+  const d = designer.value;
+  if (d === null) return;
+  let selected: { name: string; pageIndex: number }[] = [];
+  try {
+    selected = d.getSelectedSchemas().map((s) => ({
+      name: s.name,
+      pageIndex: s.pageIndex,
+    }));
+  } catch {
+    selected = [];
   }
+  d.updateTemplate(ObjectCopy(template), { page: d.getPageCursor() });
+  if (selected.length > 0) restoreSelection(d, selected);
+};
+
+/**
+ * 選択状態を復元する
+ * - updateTemplate 後、pdfme(React) 側はベースPDFの読込等を非同期で行うため、
+ *   選択が反映されるまで短い間隔で再試行する
+ */
+const restoreSelection = (
+  d: Designer,
+  selected: { name: string; pageIndex: number }[],
+  retry = 20
+) => {
+  setTimeout(() => {
+    if (designer.value !== d) return;
+    try {
+      d.selectSchemas(selected, { scroll: false });
+      if (d.getSelectedSchemas().length > 0) return;
+    } catch {
+      // 選択復元は失敗しても編集に影響しない
+    }
+    if (retry > 0) restoreSelection(d, selected, retry - 1);
+  }, 50);
 };
 
 // --------------------------------------------------------
 // List系
+
+/**
+ * meta.list の定義に従ってリスト要素を再生成し、デザイナーへ反映する
+ * - 変化がない場合はデザイナーを更新しない（Undo履歴・選択状態を維持）
+ * @param removeKeys 複製を削除するキー（基準要素 *0 は残る）
+ */
+const syncList = (removeKeys: string[] = []) => {
+  const d = designer.value;
+  if (d === null) return;
+  try {
+    const template = d.getTemplate() as PdfTemplate;
+    const firstPage = template.schemas[0];
+    if (!firstPage) return;
+    const next = BuildListSchema(firstPage, metaData.value.list, removeKeys);
+    if (StableStringify(next) === StableStringify(firstPage)) {
+      refleshTemplateData();
+      return;
+    }
+    applyTemplate({ ...template, schemas: [next, ...template.schemas.slice(1)] });
+  } catch (err) {
+    console.error("syncList", err);
+  }
+};
+
+// --------------------------------------------------------
+// 基準要素への自動追従
+
+/** 基準要素の変更に合わせてリスト要素を自動で再生成する */
+const autoFollow = useLocalStorage("pdfme-editor:auto-follow", true);
+let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
+let autoSyncPending = false;
+let isPointerDown = false;
+
+const isEditingInDesigner = () => {
+  const active = document.activeElement;
+  if (!active || !targetElm.value?.contains(active)) return false;
+  return active.matches(
+    "input, textarea, select, [contenteditable=''], [contenteditable='true']"
+  );
+};
+
+const scheduleAutoSync = () => {
+  if (!autoFollow.value || metaData.value.list.length === 0) return;
+  if (autoSyncTimer) clearTimeout(autoSyncTimer);
+  autoSyncTimer = setTimeout(runAutoSync, 200);
+};
+
+const runAutoSync = () => {
+  autoSyncTimer = null;
+  // ドラッグ中・プロパティ入力中は、テンプレートを差し替えると操作が中断されるため後回し
+  if (isPointerDown || isEditingInDesigner()) {
+    autoSyncPending = true;
+    return;
+  }
+  autoSyncPending = false;
+  syncList();
+};
+
+const resumeAutoSync = () => {
+  if (!autoSyncPending) return;
+  // focusout 直後は activeElement が確定していないため1フレーム待つ
+  requestAnimationFrame(() => scheduleAutoSync());
+};
+
+watch(autoFollow, (v) => {
+  if (v) syncList();
+});
+
+onMounted(() => {
+  const onPointerDown = () => (isPointerDown = true);
+  const onPointerUp = () => {
+    isPointerDown = false;
+    resumeAutoSync();
+  };
+  window.addEventListener("pointerdown", onPointerDown, true);
+  window.addEventListener("pointerup", onPointerUp, true);
+  window.addEventListener("focusout", resumeAutoSync, true);
+  onBeforeUnmount(() => {
+    window.removeEventListener("pointerdown", onPointerDown, true);
+    window.removeEventListener("pointerup", onPointerUp, true);
+    window.removeEventListener("focusout", resumeAutoSync, true);
+    if (autoSyncTimer) clearTimeout(autoSyncTimer);
+  });
+});
 
 /**
  *  要素のうちListに含まれるもの
@@ -197,7 +288,6 @@ const selectedItemList = computed<string[]>(() => {
  */
 const unSelectedItemList = computed<{ id: string; text: string }[]>(() => {
   if (!designer.value) return [];
-  // refleshTemplateData();
   const template = templateData.value;
   if (template.schemas.length === 0) return [];
   const schema = template.schemas[0];
@@ -224,13 +314,8 @@ const unSelectedItemList = computed<{ id: string; text: string }[]>(() => {
 // --------------------------------------------------------
 /** リストグループを削除 */
 const removeListItem = (row: PdfTemplateListRow, index: number) => {
-  metaData.value.list = metaData.value.list.reduce((ret, row, i) => {
-    if (index !== i) {
-      ret.push(row);
-    }
-    return ret;
-  }, [] as PdfTemplateListRow[]);
-  resetSchemas(row.targetList.map((row) => row.replace(/0$/, "")));
+  metaData.value.list = metaData.value.list.filter((_, i) => i !== index);
+  syncList(row.targetList.map((name) => ListBaseKey(name)));
 };
 
 /** リストグループの追加 */
@@ -245,21 +330,13 @@ const targetListAdd = (row: PdfTemplateListRow, value: string | null) => {
   const list = ObjectCopy(row.targetList);
   list.push(value);
   row.targetList = list.sort();
-  resetSchemas();
+  syncList();
 };
 
 /** targetListに追加済の項目を削除する */
 const targetListItemRemove = (row: PdfTemplateListRow, name: string) => {
-  row.targetList = row.targetList.filter((key) => {
-    if (key === name) {
-      return false;
-    } else {
-      return true;
-    }
-  });
-  // 既存該当要素の削除
-  if (!designer.value) return;
-  resetSchemas([name.replace(/0$/, "")]);
+  row.targetList = row.targetList.filter((key) => key !== name);
+  syncList([ListBaseKey(name)]);
 };
 
 // --------------------------------------------------------
@@ -272,24 +349,30 @@ const {
   onChange: onChangeJsonFileSelect,
   reset: resetJsonFileSelect,
 } = useFileDialog({
-  accept: ".json", // Set to accept only image files
-  directory: false, // Select directories instead of files if set true
+  accept: ".json",
+  directory: false,
 });
 
 onChangeJsonFileSelect(async (files) => {
   try {
-    /** do something with files */
     if (!files || files?.length === 0) return;
     const file = files[0];
     if (!file) return;
-    fileName.value = file.name.replace(/\.json$/, "");
     const text = await FileToText(file);
     const templateJson = JSON.parse(text);
     const { template, meta } = SetTemplateTypeSafe(templateJson);
+    fileName.value = file.name.replace(/\.json$/, "");
     setData(template, meta);
-    generateDesigner(template);
+    await generateDesigner(template);
+    // pdfme のバージョン情報等が付与された状態を変更前の基準とする
+    if (designer.value) {
+      const t = ObjectCopy(designer.value.getTemplate()) as PdfTemplate;
+      templateData.value = t;
+      templateDiff.value = ObjectCopy(t);
+    }
   } catch (err) {
     console.error("onChangeJsonFileSelect", err);
+    Toast.Error("JSONファイルを読み込めませんでした", "テンプレート変更", 3000);
   } finally {
     resetJsonFileSelect();
   }
@@ -300,23 +383,21 @@ const {
   onChange: onChangeBasePdfSelect,
   reset: resetBasePdfSelect,
 } = useFileDialog({
-  accept: "application/pdf", // Set to accept only image files
-  directory: false, // Select directories instead of files if set true
+  accept: "application/pdf",
+  directory: false,
 });
 
 // BasePDFの変更
 onChangeBasePdfSelect(async (files) => {
   try {
-    /** do something with files */
     if (!files || files?.length === 0) return;
     const file = files[0];
     if (!file) return;
     const dataUrl = await FileToDataUrl(file);
-    if (!designer.value) return [];
-    // const template = designer.value.getTemplate();
-    const template = templateData.value;
+    if (!designer.value) return;
+    const template = ObjectCopy(designer.value.getTemplate()) as PdfTemplate;
     template.basePdf = dataUrl;
-    updateGeneratorTemplate(template);
+    applyTemplate(template);
   } catch (err) {
     console.error("onChangeBasePdfSelect", err);
   } finally {
@@ -325,10 +406,12 @@ onChangeBasePdfSelect(async (files) => {
 });
 
 const downloadTemplateJson = () => {
-  if (!designer.value) return [];
-  const template = designer.value.getTemplate();
+  if (!designer.value) return;
+  // リスト要素を最新の基準要素に揃えてから出力する
+  syncList();
+  const template = ObjectCopy(designer.value.getTemplate()) as PdfTemplate;
   metaData.value.updateAt = Dayjs().format("");
-  template.meta = metaData.value;
+  template.meta = ObjectCopy(metaData.value);
   const fileText = JSON.stringify(template, null, 3);
   const blob = new Blob([fileText], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -336,6 +419,7 @@ const downloadTemplateJson = () => {
   a.setAttribute("href", url);
   a.setAttribute("download", fileName.value + ".json");
   a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
   setData(template, metaData.value);
 };
 // --------------------------------------------------------
@@ -343,6 +427,10 @@ const downloadTemplateJson = () => {
 onMounted(async () => {
   await nextTick();
   generateDesigner();
+});
+onBeforeUnmount(() => {
+  generateSeq++;
+  designerDestroy();
 });
 // --------------------------------------------------------
 const overlayIsOpen = ref(false);
@@ -354,11 +442,10 @@ const openOverlay = () => {
 const closeOverlay = () => {
   if (!designer.value) return;
   overlayIsOpen.value = false;
-  resetSchemas();
+  syncList();
 };
 const manualFlush = () => {
-  refleshTemplateData();
-  resetSchemas();
+  syncList();
 };
 
 // --------------------------------------------------------
@@ -398,7 +485,7 @@ onMounted(() => {
         theme="link"
         class="bg-white col-span-1"
         size="s"
-        @click="jsonFileSelect"
+        @click="jsonFileSelect()"
       >
         テンプレート変更
       </Btn>
@@ -409,7 +496,7 @@ onMounted(() => {
         theme="link"
         class="bg-white col-span-1"
         size="s"
-        @click="basePdfFileSelect"
+        @click="basePdfFileSelect()"
       >
         <i class="fa-solid fa-file-pdf"></i>ベースPDF変更
       </Btn>
@@ -440,13 +527,37 @@ onMounted(() => {
         Menu
       </Btn>
     </div>
-    <div ref="targetElm" class="h-full max-h-[calc(100%-70px)]"></div>
+    <div class="relative h-full max-h-[calc(100%-70px)]">
+      <!-- pdfme(React) のマウント先。Vue の子要素は置かないこと -->
+      <div ref="targetElm" class="h-full"></div>
+      <div
+        v-if="isLoading || loadError"
+        class="absolute inset-0 flex items-center justify-center bg-back1/80"
+      >
+        <div v-if="loadError" class="text-error text-center px-4">
+          <div class="font-semibold">エディタの初期化に失敗しました</div>
+          <div class="text-sm mt-1 break-all">{{ loadError }}</div>
+          <Btn
+            theme="link"
+            class="bg-white mt-3"
+            size="s"
+            @click="generateDesigner(templateData)"
+          >
+            再試行
+          </Btn>
+        </div>
+        <div v-else class="flex items-center gap-3 text-main1">
+          <i class="fa-solid fa-spinner fa-spin text-xl"></i>
+          <span>エディタを読み込み中...</span>
+        </div>
+      </div>
+    </div>
     <!--  -->
     <Teleport to="body">
       <div class="fixed bottom-0 left-0 p-2 bg-white/70 rounded-tr-md">
         <Btn
           variant="outlined"
-          color="link"
+          theme="link"
           class="bg-white"
           size="s"
           @click.stop="modal.typesDisplay.show()"
@@ -481,6 +592,20 @@ onMounted(() => {
             <Textarea v-model:data="metaData.note" />
           </div>
           <div class="h-[1px] bg-main0 my-4"></div>
+          <label class="flex items-start gap-2 px-1 mb-3 cursor-pointer">
+            <input
+              v-model="autoFollow"
+              type="checkbox"
+              class="mt-1 accent-accent1"
+            />
+            <span>
+              <span class="font-semibold">基準要素(*0)に自動追従</span>
+              <span class="block text-xs text-dark/70">
+                基準要素を移動・変更すると、リスト要素を自動で再生成します。
+                OFF の場合は「反映」ボタンで手動反映します。
+              </span>
+            </span>
+          </label>
           <div class="mt-">
             <Btn
               variant="outlined"
@@ -497,9 +622,8 @@ onMounted(() => {
                 <div class="flex gap-1 -group">
                   <Btn
                     variant="outlined"
-                    color="accent1"
+                    theme="accent1"
                     class="flex-none min-w-[2em] bg-white"
-                    size=""
                     @click.stop="removeListItem(row, index)"
                   >
                     <i class="fa-solid fa-xmark"></i>
@@ -513,8 +637,7 @@ onMounted(() => {
                     :nullable="false"
                     :is-show-btn-control="true"
                     class="flex-1"
-                    @warn="(message: string) => Toast.Error(message, '入力値エラー', 2500)"
-                    @value-change="resetSchemas()"
+                    @value-change="syncList()"
                   />
                   <ValueBox
                     v-model:data="row.span"
@@ -527,8 +650,7 @@ onMounted(() => {
                     :digits="2"
                     :is-show-btn-control="true"
                     class="flex-1"
-                    @value-change="resetSchemas()"
-                    @warn="(message: string) => Toast.Error(message, '入力値エラー', 2500)"
+                    @value-change="syncList()"
                   />
                 </div>
                 <Select

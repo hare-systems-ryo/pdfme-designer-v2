@@ -4,7 +4,7 @@
 ---------------------------------------------------------------------------- */
 
 // ----------------------------------------------------------------------------
-import { DayjsFormat, DayjsInit } from "nuxt-hs-ui-next/utils/dayjs";
+import { DayjsFormat, DayjsInit } from "nuxt-hs-ui/utils/dayjs";
 // ----------------------------------------------------------------------------
 // ----------------------------------------------------------------------------
 DayjsInit();
@@ -38,18 +38,8 @@ useHead({
       href: "/assets/plugin/font-awesome/css/solid.min.css",
     },
     // ---------------------------------------------------
-    // Google Fonts
-    { rel: "preconnect", href: "https://fonts.googleapis.com" },
-    { rel: "preconnect", href: "https://fonts.gstatic.com", crossorigin: "" },
-    {
-      rel: "stylesheet",
-      href:
-        "https://fonts.googleapis.com/css2?" +
-        [
-          "family=Noto+Sans+JP:wght@400;500;700", // JPは重いので必要最小限に
-          "display=swap", // FOIT防止、初回からシステムフォント表示→あとで置換
-        ].join("&"),
-    },
+    // Noto Sans JP は @nuxt/fonts(@nuxt/ui 同梱) が main.css の font-family を検出して
+    // ビルド時にセルフホストするため、Google Fonts への外部リンクは不要
   ],
   bodyAttrs: {
     class: () => {

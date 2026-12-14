@@ -7,7 +7,7 @@
 ---------------------------------------------------------------------------- */
 
 // [ nuxt-hs-ui ]
-import type { ModalControl } from "nuxt-hs-ui-next/utils/modal";
+import type { ModalControl } from "nuxt-hs-ui/utils/modal";
 
 import type { PdfTemplate } from "~/components/editor/_com";
 import { CopyText } from "~/components-lib/com";
@@ -25,11 +25,15 @@ const keys = computed(() => {
   if (!schema) return [];
   return schema
     .reduce((ret, row) => {
-      if (!["text", "qrcode"].includes(row.type)) return ret;
-      ret.push(row.name);
+      if (!["text", "qrcode", "image"].includes(row.type)) return ret;
+      ret.push({
+        type: row.type as "text" | "qrcode" | "image",
+        name: row.name,
+      });
       return ret;
-    }, [] as string[])
-    .sort();
+    }, [] as { type: "text" | "qrcode" | "image"; name: string }[])
+    // オブジェクト配列のため名称で明示的にソートする（引数なし sort() では並ばない）
+    .sort((a, b) => (a.name > b.name ? 1 : a.name < b.name ? -1 : 0));
 });
 
 const interfaceText = computed(() => {
@@ -38,14 +42,20 @@ const interfaceText = computed(() => {
 ---------------------------------------------------------------------------- */
 
 export type InputRow = {
-\t${keys.value.map((row) => `'${row}': string;`).join("\n\t")}
+\t${keys.value
+    .map(
+      (row) => `'${row.name}': string${row.type === "image" ? " | null" : ""};`
+    )
+    .join("\n\t")}
 };
 
 export type Inputs = InputRow[];
 
 export const InitInputRow = () :InputRow => {
   return {
-\t\t${keys.value.map((row) => `'${row}': ` + "``,").join("\n\t\t")}
+\t\t${keys.value
+    .map((row) => `'${row.name}': ${row.type === "image" ? "null," : "``,"}`)
+    .join("\n\t\t")}
   };
 };`;
   return interfaceText;

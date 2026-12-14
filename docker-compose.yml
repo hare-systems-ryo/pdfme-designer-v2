@@ -6,7 +6,7 @@ x-logging: &logging
 #----------------------
 services:
   nuxt:
-    image: node:22-alpine
+    image: node:24.22.3-alpine
     container_name: nuxt-nitro-output
     working_dir: /app
     environment:
@@ -16,10 +16,9 @@ services:
       PORT: "3000"
       TZ: "Asia/Tokyo"
     # ビルド済み成果物だけを読み取り専用でマウント
+    # （.output/server は依存を同梱しているため node_modules のマウントは不要）
     volumes:
-      - ./.output:/app/.output
-      - ./node_modules:/app/node_modules
-    # ① server の依存を入れる → ② 起動
+      - ./.output:/app/.output:ro
     command: >
       sh -lc "cd .output/server
       && node ../server/index.mjs"
