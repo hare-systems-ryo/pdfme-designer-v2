@@ -19,7 +19,7 @@ logs
 .idea
 
 # Local env files
-!.env
+.env
 .env.*
 !.env.example
 !.env.*.example
@@ -28,3 +28,6 @@ logs
 
 # _docker volumes
 /_docker/volumes
+
+# Claude Code local settings
+.claude/

@@ -7,7 +7,6 @@
     "-[ Nuxt ]-------------------------------------------------------------": "",
     "build": "npx nuxt cleanup && npx nuxt build ",
     "dev": "nuxt dev --dotenv .env.local",
-    "dev-cron": "vercel-cron",
     "generate": "nuxt generate",
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare",
@@ -44,5 +43,13 @@
     "dotenv": "^17.4.2",
     "dotenv-cli": "^11.1.0",
     "sass-embedded": "^1.109.0"
+  },
+  "overrides": {
+    "@mapbox/node-pre-gyp": {
+      "tar": "^8.1.8"
+    },
+    "archiver": {
+      "readdir-glob": "^4.0.0"
+    }
   }
 }
